@@ -1,0 +1,151 @@
+SALES PRO - DATABASE DESIGN BASELINE
+Version 0.1 | 8 December 2026 | Proposed design for review
+Stack confirmed by user: responsive Material UI frontend, Next.js application, PostgreSQL.
+
+1. DELIVERABLES AND STATUS
+
+001_initial_schema.sql: relational schema, keys, indexes and balance views.
+002_financial_guards.sql: financial immutability, allocation limits and matching document subtype checks.
+003_reference_data.sql: currencies, Incoterms, example UOMs and proposed roles.
+relationships.mmd: Mermaid ER diagram (logical relationships; SQL has exact keys).
+tests/invariants.sql: transactional regression scenarios; rolls back fixtures.
+validate.ps1: isolated PostgreSQL single-user validation runner; no network listener.
+VALIDATION.txt: executed checks, results and outstanding validation.
+
+This is a proposed initial schema, not a deployed database. No Next.js application or ORM has been initialized. The workspace currently contains source PDFs and requirements documents only. Apply migrations in numeric order to an empty test database. Do not run against an existing production database. The selected UUID function must be available in the chosen PostgreSQL environment.
+
+Validation status is recorded in VALIDATION.txt. Financial and access integration tests must pass in the intended PostgreSQL host before implementation is called production-ready. No runtime role/grants/RLS/authentication tables are deployed by these scripts.
+
+2. DESIGN DECISIONS
+
+A. Single organization with multiple branches, not a SaaS multi-tenant platform. Every operational record is scoped by branch. A separate tenant dimension is unnecessary for the supplied scope; add it before selling isolated deployments to independent customers.
+
+B. One global party identity with branch-specific registrations, roles, contacts, addresses, tax details and terms. The same organization can be both client and vendor. Party sharing across branches is a proposal: a user must never discover global party identities except through an authorized branch registration. Separate legal registrations can be modeled as separate party identities. Branch/legal-entity consolidation remains unresolved.
+
+C. Shared documents header plus typed tables. Documents contain branch, party, internal/external numbers, date, remarks, snapshots, version and authorship. Each document has exactly one of RFQ, quotation, order reference, invoice or payment details; family-specific foreign keys prevent mismatches. Deferred triggers enforce matching subtype existence at transaction end. Forms save header and subtype in one transaction.
+
+D. A client/vendor direction is represented by party_role. For invoices, client means receivable and vendor means payable. For payments, client means incoming receipt and vendor means outgoing payment. No duplicate tables for client and vendor variants. Internal procurement is an assignment/workspace on RFQs, not a third counterparty direction.
+
+E. PO support starts as an order-reference register. Client and vendor POs can be linked through order_sourcing_links. No stock, order lines, approval chain, delivery, shipment or warehouse model is invented. Order lifecycle and logistics are separate discovery work.
+
+F. Quotations initially store a summary amount and RFQ-item mappings. The PDFs do not specify unit prices, taxes, discounts or invoice lines. When generated commercial documents are confirmed, extend with pricing lines, charge/tax breakdowns and immutable calculation snapshots. Do not derive a commercial tax invoice from this register model alone.
+
+G. Keep DC-REF and DE REF in separate fields. Keep lead time and credit terms as text until units and calculation rules are agreed. Supplier external document numbers need not be globally unique; internal numbers are unique per branch/family. Final numbering pattern and revision numbering are pending.
+
+H. All timestamps are timestamptz, business document/due dates are date, identifiers UUID, money numeric(20,4), quantities numeric(20,6). BHD supports three decimal places; seeded currency scale controls posted financial amounts. UI and server must validate precision BEFORE PostgreSQL numeric coercion rounds excessive fractional digits.
+
+3. TABLE DICTIONARY
+
+Access and reference data:
+currencies: code and allowed decimal precision.
+incoterms, units_of_measure: configured selections; seeded UOMs are examples.
+branches: code/name/country/base currency/reporting time zone; official values to confirm.
+app_users: external authentication subject, email, display name and activation. No plaintext passwords or custom recovery implementation.
+roles: named business roles; actual permissions are not implied by names.
+branch_memberships: authorized branch-user relationship, active flag.
+branch_user_roles: one or more roles per membership. Define role-to-permission matrix in application policy.
+staff_members: branch-local buyers/salespeople; optional link to a login so staff need not all be users.
+
+Parties:
+parties: shared organization identity; creation/deactivation restricted to master-data service.
+branch_parties: branch party code, TRN, default currency, communications and notes.
+branch_party_roles: client/vendor registrations; supports dual-role organizations.
+party_contacts: multiple branch/party contacts, including buyers.
+party_addresses: labeled addresses, available for document snapshots.
+projects: client/party projects; linked to RFQs when applicable.
+
+Commercial:
+documents: common identity and audit metadata; composite keys prevent cross-branch child linkage.
+rfqs: client/vendor enquiry headers, closing date, contact/project and Incoterm.
+rfq_items: item reference, description, UOM, quantity and remarks; ordered by line_number.
+rfq_sourcing_links: client item to vendor enquiry item; supports selected-item multi-vendor sourcing.
+rfq_assignments: RFQ-level or item-level buyer assignment; active uniqueness and retained completion history.
+quotations: incoming/outgoing quote summary and RFQ reference; same branch, party and direction enforced.
+quotation_items: selected RFQ-item mappings; not a pricing calculation table.
+quotation_sourcing: outgoing quote item to vendor and JPC buyer, optionally to an actual vendor quote.
+order_references: client/vendor PO amount, currency and optional quote link.
+order_sourcing_links: client PO to supplier PO context for the supplier-payment form.
+
+Finance:
+invoices: proforma/commercial/tax register, amount/currency/due date, PO, buyers/salesman and address snapshots.
+invoice_related_documents: based-on/replaces references to avoid treating a proforma and final invoice as unrelated obligations. Service validates party/currency and disallows cycles.
+payments: incoming/outgoing transaction, amount, stage, receipt/bank reference, optional PO context, status and idempotency key.
+payment_allocations: allocation of one posted payment to one posted invoice; supports multiple invoices per payment and partial payments per invoice.
+
+Cross-cutting:
+document_comments: attributable comments, append-oriented.
+document_attachments: private object-storage key and file metadata; no binary files/public URLs in PostgreSQL.
+document_revisions: complete document/subtype/item snapshot at a particular version; JSONB is historical evidence, not canonical operational data.
+audit_events: actor/action/reason/request and document context; provisioning/master changes may have no document_id. Details must omit secrets.
+document_counters: atomic branch/family/year number allocation.
+
+4. RELATIONSHIP AND INTEGRITY RULES
+
+Composite foreign keys enforce branch consistency on all child records. Contact/project references also enforce the document's party. Quote RFQ references enforce the same party/direction. Invoice/payment PO context must match branch, party, direction and currency. Allocation keys enforce the same branch, party, direction and currency between payment and invoice.
+
+Many-to-many sourcing is preserved. A quote can contain several supplier/buyer mappings and an item can be sent to more than one vendor. Service validates that an optional vendor quote actually quotes the sourced RFQ item; this semantic link is not fully enforced by the foreign keys.
+
+No ON DELETE CASCADE is used for business history. Default foreign-key behavior blocks deleting referenced records. Masters are deactivated. Non-draft finance records are immutable through triggers. Quote/RFQ lifecycle/revision enforcement and audit writing are service responsibilities at this stage.
+
+document.version is optimistic concurrency for editable drafts: UPDATE sales.documents SET version=version+1, updated_at=now(), updated_by=$actor WHERE id=$id AND branch_id=$branch AND version=$expected RETURNING version. Zero rows means stale or unauthorized; check authorization separately. Update subtype/items and write revision/audit in that same transaction. Final financial headers are immutable; reversal events are recorded in audit without rewriting the header.
+
+5. FINANCIAL RULES AND TRANSACTION BOUNDARIES
+
+The baseline uses same-currency settlement. A supplier advance is a posted payment with no allocation, optionally linked to the supplier PO. It remains unallocated until a posted invoice exists. Stage advance/second/final is descriptive; the history supports any number of payment transactions rather than exactly three fields.
+
+Proforma is non-posting. Only one actual financial obligation should be posted for each business invoice; commercial and tax versions may be related records or attachments. The final representation is a client decision. The schema cannot automatically infer duplicates across independently numbered documents. A service must prevent double recognition.
+
+Posting invoice/payment: authorize finance role -> lock document -> validate expected draft state/version -> validate currency precision, required snapshots, date rules and party activation -> update header/snapshot while draft -> set subtype posted -> add audit event -> commit. Currency/date/requiredness decisions must be explicit; due date before invoice date is normally rejected in service unless a documented exception is allowed.
+
+Allocation: READ COMMITTED transaction -> validate actor and branch -> lock payment FOR UPDATE -> lock invoice FOR UPDATE -> recheck posted state, party/currency, available payment and outstanding invoice -> INSERT allocation -> audit -> commit. Trigger guards repeat the financial checks and sum allocations. For batches, lock payments in ascending ID order then invoices in ascending ID order before writing; retry deadlocks. Higher isolation requires explicit retry testing and must not assume READ COMMITTED aggregate visibility.
+
+One active allocation row per payment/invoice pair. To increase/change it, void the old allocation with actor/time/reason and insert the replacement in the same transaction. Allocations cannot be deleted or silently edited. On reversal, lock payment and affected invoices, void allocations, set payment reversed with reason/date and audit, then commit. A reversed payment cannot be reused. No credit-note/write-off/foreign-exchange ledger is supplied; design those after policy approval.
+
+invoice_balances derives outstanding = invoice_amount - active allocations from posted payments, for posted invoices only. Payment state is derived: paid if outstanding=0; partially paid if 0<outstanding<invoice_amount; unpaid if no allocations. payment_balances shows unallocated funds. Do not clamp negative balances to zero; negative values indicate an integrity failure.
+
+Overdue is derived at report time, using a branch-local as-of date supplied by the server: due_date < as_of_date AND outstanding_amount>0. An invoice due today is not overdue under this proposal. Do not store overdue flags or persist running balance columns. Return aggregate totals grouped by currency.
+
+6. BRANCH ACCESS AND RLS PLAN
+
+The SQL files intentionally do not deploy application credentials, privileges or RLS: identity/session choice and hosting are not selected. They must be completed before exposing a runtime connection. Use separate migration owner and non-owner runtime roles. Runtime gets only required schema/table/function permissions; no DDL, no TRUNCATE, no ownership, no BYPASSRLS and no update/delete access to audit/revisions. Direct database access is never provided to the browser.
+
+Server-only DAL verifies the authenticated app_users identity, active membership and role for every operation. A route branchId is requested context, never proof of access. Enforce roles on server actions and route handlers as well as reads. Validate staff/party active status when creating new documents; historical records remain readable after deactivation.
+
+Recommended later RLS migration: transaction-local verified user and selected branch, policies validating membership and row branch, FORCE ROW LEVEL SECURITY for relevant business tables, and appropriate read-only policies on identity/reference tables. Never set session-wide context on a pooled connection. An application-set user ID assumes the server is trusted; it is not independently verified identity. Keep membership-management writes privileged and avoid recursive policies on membership tables.
+
+Reporting views require special care: current views are owner-executed and are not granted to the runtime role. Before using RLS, recreate them with supported security-invoker semantics or query base tables through reviewed server SQL. Owner/superuser connections can bypass RLS. Test two branches and malicious record IDs under the actual runtime role, not the migration owner.
+
+7. NEXT.JS / MATERIAL UI INTEGRATION
+
+Proposed source layout (not created yet): src/server/auth; src/server/db; src/server/policies; src/server/modules/{parties,rfqs,quotes,invoices,payments}; src/app/(workspace)/[branchId]/...; src/components/forms; src/components/registers. Keep database client/credentials, validation and financial services server-only. Choose ORM after reviewing schema; SQL is currently the authoritative design and no ORM is installed. Any ORM mapping must preserve composite keys, triggers, views and raw migrations.
+
+Server Components obtain minimal DTOs through the DAL. Server Actions/Route Handlers call the same business services for writes. Payment posting/allocation is one database transaction, not several independent HTTP calls. Do not expose raw database rows or accept client-submitted balance/role/actor fields as authoritative.
+
+Material UI forms use master-data option endpoints and display server validation errors. Responsive presentation does not require a different schema: wide registers can use desktop tables and mobile record cards; RFQ/item editors can stack fields on smaller screens. UI breakpoints and component setup will be implemented in the application phase.
+
+Transport DTO convention: UUID/date/time as strings; monetary/quantity decimals as decimal strings, not JavaScript Number. Example amount: "1000.0000", currencyCode: "USD", version: 3. Parse to a decimal type in server calculations. Do not calculate or trust balances in the browser.
+
+Registers support authorized branch, party, date range, status, currency and RFQ filters, with whitelisted sort fields. Use server pagination, bounded page size and stable date/id tie-breakers. MUI page-index controls may initially use limit/offset; large datasets should use cursor pagination. Cache keys must include verified scope; avoid globally caching private branch DTOs.
+
+Atomic number allocation proposal:
+INSERT INTO sales.document_counters(branch_id,family,year,last_value)
+VALUES ($branch,$family,$year,1)
+ON CONFLICT(branch_id,family,year)
+DO UPDATE SET last_value=sales.document_counters.last_value+1
+RETURNING last_value;
+Format the displayed number in the service; never use MAX(number)+1. Gaps/legal sequences and fiscal year rules are unresolved. external_number retains the client's/vendor's number separately.
+
+8. DEFERRED SCOPE / CLIENT DECISIONS
+
+Confirm branch legal entities and shared parties; auth provider and role matrix; required fields and numbering; multiple RFQs per quotation; multiple POs per invoice; whether currencies may change from quotation to PO; split quote item quantities; pricing/tax/credit notes; invoice document-type reconciliation; advance/overpayment/refund rules; PO/logistics; retention; upload limits and file scanning; hosting and data volumes.
+
+Current assumptions: one RFQ per quote, one optional PO per invoice/payment, same-currency PO settlement, summary quote/invoice amounts, fixed states pending approval, global parties with branch details. These are reviewable design choices, not newly confirmed requirements. No timeline or production-readiness claim follows from generating these files.
+
+9. PRIMARY TECHNICAL REFERENCES
+
+Next.js recommends server-only data access with authorization and minimal DTOs:
+https://nextjs.org/docs/app/guides/data-security
+PostgreSQL describes row policies, default deny and owner/BYPASSRLS exceptions:
+https://www.postgresql.org/docs/current/ddl-rowsecurity.html
+
+Business basis: output/requirements/JPC-Requirements-and-Solution-Architecture.txt, sections 3-10; that document maps all 22 source PDFs. This design uses those findings and the user's selected application stack.

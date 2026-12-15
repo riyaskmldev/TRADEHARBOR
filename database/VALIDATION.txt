@@ -1,0 +1,45 @@
+DATABASE DESIGN VALIDATION
+Date: 8 December 2026
+
+Environment: PostgreSQL 18.6, Windows x64, stand-alone backend.
+Command: ./database/validate.ps1
+Optional: ./database/validate.ps1 -PostgresBin 'C:/path/to/PostgreSQL/bin'
+
+Result: PASS
+- All three migration scripts applied to a fresh, isolated temporary cluster.
+- 34 base tables and 2 reporting views in schema sales.
+- 32 regression scenarios passed.
+- Test fixture transaction rolled back; zero documents remained.
+- No existing database was modified and no database server remains running.
+
+Latest successful validation logs:
+tmp/db-validation/run-33d9c3d1453648b796969c63b380680c/migrations.log
+tmp/db-validation/run-33d9c3d1453648b796969c63b380680c/invariants.log
+tmp/db-validation/run-33d9c3d1453648b796969c63b380680c/catalog.log
+
+Coverage:
+- Partial receipts and calculated outstanding amounts.
+- Explicit as-of overdue calculation and unallocated advances.
+- Payment and invoice allocation limits.
+- Cross-party/currency financial foreign keys.
+- Allocation immutability and reversal with restored balances.
+- Posted invoice/payment/header immutability.
+- Fractional-cent posting rejection for USD.
+- Non-posting proforma restriction.
+- Required reversal reason and prohibited draft reversal.
+- Idempotency key uniqueness.
+- Client-to-vendor RFQ item sourcing and direction constraints.
+- Cross-branch item linkage rejection.
+- Positive quantities, unique lines and internal document numbers.
+- Quote/RFQ counterparty consistency.
+- Header/subtype family integrity and missing subtype rejection.
+
+Not yet validated:
+- Concurrent multi-session allocations/deadlock retry behavior (stand-alone backend has one session).
+- Runtime role permissions or RLS (not implemented in this design baseline).
+- Next.js auth/transactions, ORM mapping, API integration, UI or responsive behavior.
+- Performance at expected production volumes, migration upgrades or backup restore.
+- Statutory invoice generation, credit notes, tax calculations or foreign exchange.
+
+These results establish executable schema and single-session invariant behavior,
+not production readiness. DESIGN.txt identifies the remaining service-layer rules.

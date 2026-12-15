@@ -1,0 +1,103 @@
+TRADEHARBOR DEVELOPMENT STATUS
+LATEST SOURCE UPDATE - 8 December 2026
+
+SAR now defaults in new party records, reports and AI insights. Currency selectors
+read the database catalog: all GCC currencies plus INR, USD, EUR and GBP.
+Migration 006 and ten PostgreSQL currency precision checks passed.
+Inter is self-hosted; shared font-size tokens replace scattered numeric sizes.
+Modal width constraints apply to the dialog panel; long forms scroll internally.
+The administrator name/role/avatar now belong to the header beside logout.
+The sidebar promo box and sidebar account block have been removed.
+Latest header source changes passed TypeScript and ESLint checks.
+
+Additional source work includes quote/order/invoice/payment entry, document
+details, RFQ/quotation state transitions, posted payments with allocations,
+payment reversals, idempotency keys, security headers, a backup command and an
+optional HTTPS proxy configuration. These extend the original milestone below.
+
+IMPORTANT VERIFICATION LIMIT: the full isolated Playwright audit stopped at an
+audit-runner substitution error. The runner was fixed, but its rerun was blocked
+because automatic approval review reached the usage limit. That was a review
+failure, not a determination that the operation was unsafe. The complete UI audit,
+new financial workflow validation, backup-restore test and latest Docker refresh
+are not claimed complete. The application must not be described as fully
+production-ready. Source changes after that block require a Docker rebuild.
+
+The original milestone report follows as historical context.
+
+8 December 2026 | First development milestone
+
+RUNNING LOCAL DEPLOYMENT
+
+Application: http://localhost:3005
+Docker Compose project: tradeharbor
+Healthy services verified: app, db, ollama.
+One-time migration and model-download services completed successfully.
+Model installed and tested: llama3.2:3b through local Ollama.
+Administrator credentials: APP_ADMIN_EMAIL / APP_ADMIN_PASSWORD in gitignored .env.
+No remote hosting or public deployment was performed.
+
+IMPLEMENTED
+
+Responsive Next.js / Material UI workspace, sign-in and hashed sessions,
+active branch membership checks, role-gated writes, six initialized branches,
+client/vendor create/edit/search/activation forms, RFQ creation with item rows,
+automatic numbering, draft register and persisted RFQ detail.
+
+Reporting: currency and activity-period filters, monthly invoices/cash area chart,
+receivables-aging bar chart, branch pipeline chart, current balances, accessible
+exact-data view and CSV download. Real data only; no fabricated business figures.
+
+AI: local Ollama connection, model availability state, branch/currency-scoped
+aggregate snapshots, validated structured follow-up output, deterministic factual
+snapshot/attention flags, saved run history and request/concurrency limits.
+The model is read-only and cannot call SQL or mutate records.
+
+Database: five applied migrations, 38 application tables, balance views,
+separate runtime database role, limited writes and immutable migration checksums.
+Docker: multi-stage standalone app, non-root app process, PostgreSQL volume,
+optional Ollama profile/model volume, database health dependencies and readiness.
+
+CHECKS PERFORMED
+
+- Production image built successfully inside Docker on Linux.
+- Local production build passed before the reporting/AI expansion; final expanded
+  production build passed in Docker.
+- TypeScript checks and ESLint passed after final application changes.
+- Seven Node tests passed: quantity/date/party validation, exact decimal display,
+  and deterministic AI facts retaining actual pipeline counts and exact amounts.
+- Existing database baseline had passed 32 PostgreSQL invariant scenarios;
+  application migrations 004/005 were additionally executed by the Compose runner.
+- Repeated migration startup recognized all existing checksums; administrator
+  bootstrap did not reset credentials.
+- Browser sign-in and unauthenticated reporting redirect verified.
+- Client creation persisted and appeared in the branch directory.
+- RFQ creation persisted, assigned an internal number, and reopened with the
+  expected item and decimal quantity.
+- Reporting page rendered a live pipeline chart from the temporary RFQ.
+- CSV export downloaded with expected branch/currency/date and values.
+- Reporting mobile viewport checked at 390 x 844: document width was 390px,
+  without horizontal overflow. Desktop and mobile screenshots inspected.
+- Three actual Ollama requests completed and stored snapshot/results. An early
+  generated count was inaccurate; the final implementation calculates factual
+  panels itself and restricts the model to suggested follow-ups. The final run
+  preserved Client RFQs: 1 from the validation snapshot.
+- Runtime role could create RFQs but could not update credentials or delete audit.
+- Temporary client, RFQ, related test audit events and three test AI runs removed
+  by their exact identifiers after verification. Seeded branches/admin retained.
+
+Screenshots under output/playwright show temporary validation data only.
+
+NOT YET COMPLETED / NOT CLAIMED AS VALIDATED
+
+Quotation, PO, invoice and payment entry/posting forms; RFQ editing and buyer
+assignment UI; attachment handling; logistics; password recovery and user/role
+administration. Registers exist for the transaction modules but entry is marked
+as a subsequent milestone in the application.
+
+Database RLS, hosted TLS/ingress, external identity/MFA, exhaustive authorization
+tests, concurrent financial allocations, financial-chart verification with posted
+invoice/payment fixtures, scale/load, backup restoration and public hosting.
+No real client documents, accounting balances or production data were imported.
+
+See README.txt for local/Docker development, AI setup and deployment boundaries.

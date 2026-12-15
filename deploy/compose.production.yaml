@@ -1,0 +1,25 @@
+# Usage: docker compose -f compose.yaml -f deploy/compose.production.yaml up --build -d
+services:
+  app:
+    ports: !override []
+    environment:
+      COOKIE_SECURE: "true"
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set your production domain}
+      ACME_EMAIL: ${ACME_EMAIL:?Set your TLS contact email}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  caddy_data:
+  caddy_config:

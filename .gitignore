@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.env
+.env.*
+!.env.example
+tmp/
+*.tsbuildinfo
+playwright-report/
+test-results/
+.playwright-cli/
+backups/
