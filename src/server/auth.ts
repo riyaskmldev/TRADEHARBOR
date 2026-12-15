@@ -1,11 +1,13 @@
 import "server-only";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { db } from "./db";
 import { currencyCatalog } from "./currencies";
+import { loginLimitStore } from "./login-limits";
+import { clientKey, normalizeEmail, withLoginLimits } from "@/lib/login";
 const derive = promisify(scrypt);
 export const sessionCookie = "tradeharbor_session";
 export const hashToken = (token: string) =>
@@ -67,31 +69,19 @@ export async function authorizedBranch(
     throw new Error("You do not have permission to change these records");
   return { ...context, branch: context.branch };
 }
-export async function authenticate(
+async function verifyPassword(
   email: string,
   password: string,
-): Promise<boolean> {
-  if (email.length > 254 || password.length > 256 || !email || !password)
-    return false;
-  const key = hashToken(email.toLowerCase());
-  const limit = await db().query(
-    `INSERT INTO sales.login_limits(identifier_hash) VALUES($1)
-    ON CONFLICT(identifier_hash) DO UPDATE SET
-      attempts=CASE WHEN sales.login_limits.window_start<now()-interval '15 minutes' THEN 1 ELSE sales.login_limits.attempts+1 END,
-      window_start=CASE WHEN sales.login_limits.window_start<now()-interval '15 minutes' THEN now() ELSE sales.login_limits.window_start END
-    RETURNING attempts`,
-    [key],
-  );
-  if (limit.rows[0].attempts > 8) return false;
+): Promise<string | null> {
   const { rows } = await db().query(
     `SELECT u.id,c.password_hash FROM sales.app_users u
-    JOIN sales.user_credentials c ON c.user_id=u.id WHERE lower(u.email)=lower($1) AND u.is_active`,
+    JOIN sales.user_credentials c ON c.user_id=u.id WHERE lower(u.email)=$1 AND u.is_active`,
     [email],
   );
   const stored =
     rows[0]?.password_hash ?? `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`;
   const [kind, salt, expected] = stored.split(":");
-  if (kind !== "scrypt" || !salt || !expected) return false;
+  if (kind !== "scrypt" || !salt || !expected) return null;
   const actual = (await derive(password, salt, 64)) as Buffer;
   const expectedBuffer = Buffer.from(expected, "hex");
   if (
@@ -99,11 +89,30 @@ export async function authenticate(
     !timingSafeEqual(actual, expectedBuffer) ||
     !rows[0]
   )
-    return false;
+    return null;
+  return rows[0].id;
+}
+export async function authenticate(
+  emailInput: string,
+  password: string,
+): Promise<boolean> {
+  const email = normalizeEmail(emailInput);
+  if (!email || !password || password.length > 256) return false;
+  const client = clientKey(
+    (await headers()).get("x-forwarded-for"),
+    process.env.TRUST_PROXY === "true",
+  );
+  const userId = await withLoginLimits(
+    loginLimitStore(db()),
+    email,
+    client,
+    () => verifyPassword(email, password),
+  );
+  if (!userId) return false;
   const token = randomBytes(32).toString("hex");
   await db().query(
     `INSERT INTO sales.user_sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '12 hours')`,
-    [hashToken(token), rows[0].id],
+    [hashToken(token), userId],
   );
   (await cookies()).set(sessionCookie, token, {
     httpOnly: true,

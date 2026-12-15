@@ -34,6 +34,7 @@ services:
     environment:
       DATABASE_URL: postgresql://tradeharbor_app:${APP_DB_PASSWORD}@db:5432/tradeharbor
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
     ports:

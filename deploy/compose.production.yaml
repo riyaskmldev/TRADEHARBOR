@@ -4,6 +4,8 @@ services:
     ports: !override []
     environment:
       COOKIE_SECURE: "true"
+      # Safe here: the app has no public port and Caddy sets X-Forwarded-For.
+      TRUST_PROXY: "true"
   proxy:
     image: caddy:2-alpine
     environment:

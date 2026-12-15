@@ -55,7 +55,8 @@ initial implementation; queue-based jobs are appropriate for slower models.
 
 AVAILABLE IN THIS MILESTONE
 
-- Credential sign-in, hashed server sessions, sign-out and account-level throttle.
+- Credential sign-in, hashed server sessions, sign-out and sign-in throttling
+  by client and account; repeated account failures add delay, not a lockout.
 - Server-side active branch membership and role checks.
 - Six branch workspaces with responsive sidebar/mobile drawer.
 - Live overview metrics and recent document register.
@@ -127,6 +128,9 @@ all generated credentials through a controlled procedure, configure network
 ingress, database backups/restores, logs, secret storage and resource limits.
 Runtime authorization currently lives in the server DAL; PostgreSQL RLS is not
 enabled. Role/branch checks are mandatory on every new service method.
+Set TRUST_PROXY=true only when the app is reachable solely through a proxy that
+sets X-Forwarded-For (deploy/compose.production.yaml does this). Without it, all
+clients share one sign-in limit, so anyone with access can exhaust it.
 External identity, password reset, MFA and comprehensive access testing remain
 before a shared production rollout. Read database/DESIGN.txt for further rules.
 
