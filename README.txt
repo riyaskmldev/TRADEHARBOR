@@ -56,7 +56,8 @@ initial implementation; queue-based jobs are appropriate for slower models.
 AVAILABLE IN THIS MILESTONE
 
 - Credential sign-in, hashed server sessions, sign-out and sign-in throttling
-  by client and account; repeated account failures add delay, not a lockout.
+  by client and account. An account accepts 50 failed guesses per 15 minutes;
+  browsers that signed in before have a separate limit, so owners can still enter.
 - Server-side active branch membership and role checks.
 - Six branch workspaces with responsive sidebar/mobile drawer.
 - Live overview metrics and recent document register.

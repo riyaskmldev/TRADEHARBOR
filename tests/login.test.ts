@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import {
   accountDelay,
   clientKey,
+  createDeviceCookie,
+  deviceMaxAgeSeconds,
   loginPolicy,
   normalizeEmail,
+  readDeviceCookie,
   withLoginLimits,
   type LoginLimitStore,
 } from "../src/lib/login";
@@ -25,11 +28,17 @@ function setup() {
   };
   const delays: number[] = [];
   let verified = 0;
-  const attempt = (email: string, client: string, correct: boolean) =>
+  const attempt = (
+    email: string,
+    client: string,
+    correct: boolean,
+    device: string | null = null,
+  ) =>
     withLoginLimits(
       store,
       email,
       client,
+      device,
       async () => {
         verified++;
         return correct ? "user" : null;
@@ -99,11 +108,53 @@ test("A valid account cannot reset the client limit", async () => {
   assert.equal(await attempt("own@x.com", "ip", true), null);
 });
 
-test("Distributed guessing slows an account but never blocks it", async () => {
-  const { attempt, delays } = setup();
-  for (let i = 0; i < 40; i++) await attempt("a@x.com", `ip${i}`, false);
+test("Distributed guessing is slowed, then capped per account", async () => {
+  const { attempt, delays, verified } = setup();
+  await Promise.all(
+    Array.from({ length: 500 }, (_, i) => attempt("a@x.com", `ip${i}`, false)),
+  );
+  assert.equal(verified(), loginPolicy.perAccount);
   assert.equal(delays.at(-1), loginPolicy.maxDelayMs);
-  assert.equal(await attempt("a@x.com", "owner", true), "user");
+  assert.equal(await attempt("a@x.com", "new", true), null);
+  assert.equal(await attempt("b@x.com", "new", true), "user");
   assert.equal(accountDelay(loginPolicy.accountFreeFailures), 0);
-  assert.equal(accountDelay(100000), loginPolicy.maxDelayMs);
+});
+
+test("A remembered browser works while the account is under attack", async () => {
+  const { attempt, verified } = setup();
+  for (let i = 0; i < 200; i++) await attempt("a@x.com", `ip${i}`, false);
+  assert.equal(await attempt("a@x.com", "ip1", true, "laptop"), "user");
+  // The owner signing in must not renew the attacker's allowance.
+  const before = verified();
+  for (let i = 0; i < 20; i++) await attempt("a@x.com", `late${i}`, false);
+  assert.equal(verified(), before);
+});
+
+test("A remembered browser has its own guess limit", async () => {
+  const { attempt, verified } = setup();
+  for (let i = 0; i < 30; i++)
+    await attempt("a@x.com", `ip${i}`, false, "stolen");
+  assert.equal(verified(), loginPolicy.perDevice);
+});
+
+test("Device cookies are bound to the user, password and expiry", () => {
+  const now = Date.now();
+  const cookie = createDeviceCookie("user-1", "hash-1", now);
+  assert.match(
+    readDeviceCookie(cookie, "user-1", "hash-1", now)!,
+    /^[0-9a-f]{32}$/,
+  );
+  assert.equal(readDeviceCookie(cookie, "user-2", "hash-1", now), null);
+  assert.equal(readDeviceCookie(cookie, "user-1", "hash-2", now), null);
+  const expired = now + (deviceMaxAgeSeconds + 1) * 1000;
+  assert.equal(readDeviceCookie(cookie, "user-1", "hash-1", expired), null);
+  const [id, expiry, mac] = cookie.split(".");
+  for (const bad of [
+    undefined,
+    "",
+    "garbage",
+    `${id}.${Number(expiry) + 1}.${mac}`,
+    `${"0".repeat(32)}.${expiry}.${mac}`,
+  ])
+    assert.equal(readDeviceCookie(bad, "user-1", "hash-1", now), null);
 });

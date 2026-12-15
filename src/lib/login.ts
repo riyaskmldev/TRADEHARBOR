@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
 /** One canonical form for both throttling and lookup; non-ASCII is rejected
@@ -37,16 +38,54 @@ export function clientKey(
 export const loginPolicy = {
   perClient: 50,
   perAccountAndClient: 8,
+  perDevice: 8,
+  perAccount: 50,
   accountFreeFailures: 10,
   maxDelayMs: 4000,
 };
 
-/** Account-wide failures slow sign-in down but never block it. */
+/** Slows unrecognised browsers down before the account-wide cap is reached. */
 export function accountDelay(attempts: number): number {
   const excess = attempts - loginPolicy.accountFreeFailures;
   return excess <= 0
     ? 0
     : Math.min(250 * 2 ** Math.min(excess - 1, 10), loginPolicy.maxDelayMs);
+}
+
+export const deviceMaxAgeSeconds = 180 * 24 * 60 * 60;
+
+/** The password hash is the signing key, so a password change revokes every
+ * remembered browser, and a cookie is only ever valid for its own account. */
+const deviceSignature = (payload: string, userId: string, secret: string) =>
+  createHmac("sha256", secret)
+    .update(`tradeharbor-device:${userId}:${payload}`)
+    .digest();
+
+/** Issued after a successful sign-in. It grants no access by itself. */
+export function createDeviceCookie(
+  userId: string,
+  secret: string,
+  now = Date.now(),
+): string {
+  const payload = `${randomBytes(16).toString("hex")}.${Math.floor(now / 1000) + deviceMaxAgeSeconds}`;
+  return `${payload}.${deviceSignature(payload, userId, secret).toString("hex")}`;
+}
+
+/** Returns the device id when the cookie is genuine, current and for this user. */
+export function readDeviceCookie(
+  value: string | undefined,
+  userId: string,
+  secret: string,
+  now = Date.now(),
+): string | null {
+  const match = /^([0-9a-f]{32})\.(\d{1,12})\.([0-9a-f]{64})$/.exec(
+    value ?? "",
+  );
+  if (!match || Number(match[2]) * 1000 <= now) return null;
+  const expected = deviceSignature(`${match[1]}.${match[2]}`, userId, secret);
+  return timingSafeEqual(Buffer.from(match[3], "hex"), expected)
+    ? match[1]
+    : null;
 }
 
 export type LoginLimitStore = {
@@ -63,24 +102,36 @@ export async function withLoginLimits<T>(
   store: LoginLimitStore,
   email: string,
   client: string,
+  device: string | null,
   verify: () => Promise<T | null>,
   wait: (ms: number) => Promise<unknown> = (ms) =>
     new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<T | null> {
+  // A remembered browser has its own small allowance, so attacks from elsewhere
+  // cannot use up the owner's attempts.
+  if (device) {
+    const deviceLimit = `device:${device}`;
+    if ((await store.hit(deviceLimit)) > loginPolicy.perDevice) return null;
+    const result = await verify();
+    if (result !== null) await store.clear(deviceLimit);
+    return result;
+  }
   const clientLimit = `client:${client}`;
   const pairLimit = `pair:${client}:${email}`;
   const accountLimit = `account:${email}`;
   if ((await store.hit(clientLimit)) > loginPolicy.perClient) return null;
   if ((await store.hit(pairLimit)) > loginPolicy.perAccountAndClient)
     return null;
-  const delay = accountDelay(await store.hit(accountLimit));
+  const accountAttempts = await store.hit(accountLimit);
+  if (accountAttempts > loginPolicy.perAccount) return null;
+  const delay = accountDelay(accountAttempts);
   if (delay) await wait(delay);
   const result = await verify();
   if (result === null) return null;
-  // Only one attempt is returned to the client limit: clearing it would let
-  // an attacker with a valid account reset their own allowance.
+  // Shared limits get back only this attempt. Clearing them would renew an
+  // attacker's allowance whenever somebody signs in successfully.
   await store.release(clientLimit);
+  await store.release(accountLimit);
   await store.clear(pairLimit);
-  await store.clear(accountLimit);
   return result;
 }

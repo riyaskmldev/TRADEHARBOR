@@ -7,9 +7,17 @@ import { promisify } from "node:util";
 import { db } from "./db";
 import { currencyCatalog } from "./currencies";
 import { loginLimitStore } from "./login-limits";
-import { clientKey, normalizeEmail, withLoginLimits } from "@/lib/login";
+import {
+  clientKey,
+  createDeviceCookie,
+  deviceMaxAgeSeconds,
+  normalizeEmail,
+  readDeviceCookie,
+  withLoginLimits,
+} from "@/lib/login";
 const derive = promisify(scrypt);
 export const sessionCookie = "tradeharbor_session";
+const deviceCookie = "tradeharbor_device";
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 export type User = { id: string; display_name: string; email: string };
@@ -69,28 +77,18 @@ export async function authorizedBranch(
     throw new Error("You do not have permission to change these records");
   return { ...context, branch: context.branch };
 }
-async function verifyPassword(
-  email: string,
+async function passwordMatches(
   password: string,
-): Promise<string | null> {
-  const { rows } = await db().query(
-    `SELECT u.id,c.password_hash FROM sales.app_users u
-    JOIN sales.user_credentials c ON c.user_id=u.id WHERE lower(u.email)=$1 AND u.is_active`,
-    [email],
-  );
-  const stored =
-    rows[0]?.password_hash ?? `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`;
+  stored: string,
+): Promise<boolean> {
   const [kind, salt, expected] = stored.split(":");
-  if (kind !== "scrypt" || !salt || !expected) return null;
+  if (kind !== "scrypt" || !salt || !expected) return false;
   const actual = (await derive(password, salt, 64)) as Buffer;
   const expectedBuffer = Buffer.from(expected, "hex");
-  if (
-    expectedBuffer.length !== actual.length ||
-    !timingSafeEqual(actual, expectedBuffer) ||
-    !rows[0]
-  )
-    return null;
-  return rows[0].id;
+  return (
+    expectedBuffer.length === actual.length &&
+    timingSafeEqual(actual, expectedBuffer)
+  );
 }
 export async function authenticate(
   emailInput: string,
@@ -98,28 +96,57 @@ export async function authenticate(
 ): Promise<boolean> {
   const email = normalizeEmail(emailInput);
   if (!email || !password || password.length > 256) return false;
+  const { rows } = await db().query<{ id: string; password_hash: string }>(
+    `SELECT u.id,c.password_hash FROM sales.app_users u
+    JOIN sales.user_credentials c ON c.user_id=u.id WHERE lower(u.email)=$1 AND u.is_active`,
+    [email],
+  );
+  const account = rows[0];
+  const jar = await cookies();
+  const device = account
+    ? readDeviceCookie(
+        jar.get(deviceCookie)?.value,
+        account.id,
+        account.password_hash,
+      )
+    : null;
   const client = clientKey(
     (await headers()).get("x-forwarded-for"),
     process.env.TRUST_PROXY === "true",
   );
-  const userId = await withLoginLimits(
+  const user = await withLoginLimits(
     loginLimitStore(db()),
     email,
     client,
-    () => verifyPassword(email, password),
+    device,
+    async () => {
+      // Unknown accounts cost the same hashing time as real ones.
+      const matches = await passwordMatches(
+        password,
+        account?.password_hash ?? `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`,
+      );
+      return matches && account ? account : null;
+    },
   );
-  if (!userId) return false;
+  if (!user) return false;
   const token = randomBytes(32).toString("hex");
   await db().query(
     `INSERT INTO sales.user_sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '12 hours')`,
-    [hashToken(token), userId],
+    [hashToken(token), user.id],
   );
-  (await cookies()).set(sessionCookie, token, {
+  jar.set(sessionCookie, token, {
     httpOnly: true,
     secure: process.env.COOKIE_SECURE === "true",
     sameSite: "lax",
     path: "/",
     maxAge: 43200,
+  });
+  jar.set(deviceCookie, createDeviceCookie(user.id, user.password_hash), {
+    httpOnly: true,
+    secure: process.env.COOKIE_SECURE === "true",
+    sameSite: "lax",
+    path: "/",
+    maxAge: deviceMaxAgeSeconds,
   });
   return true;
 }
